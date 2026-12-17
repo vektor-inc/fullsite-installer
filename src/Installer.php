@@ -118,6 +118,7 @@ class Installer {
 				'lightning-g3-pro-unit-license-key',
 				'vk_ab_testing_license_key',
 				'smaveksive-license-key',
+				'vk-smaponsive-block-license-key',
 				array(
 					'option'  => 'vk_blocks_options',
 					'sub_key' => 'vk_blocks_pro_license_key',
