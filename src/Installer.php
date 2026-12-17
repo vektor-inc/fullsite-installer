@@ -657,6 +657,9 @@ class Installer {
 
 		if ( false === $result ) {
 			echo '<div class="notice notice-error is-dismissible"><p>記事の Author 情報の更新に失敗しました。</p></div>';
+			if ( ! $license_settings_reset ) {
+				self::displayLicenseResetWarning();
+			}
 			return;
 		}
 
