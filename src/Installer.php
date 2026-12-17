@@ -183,7 +183,7 @@ class Installer {
 	}
 
 	/**
-	 * 空でないライセンス設定を初期化し、DB を読み直して確認する。
+	 * 空文字以外のライセンス設定を初期化し、DB を読み直して確認する。
 	 *
 	 * @return bool すべての対象を初期化できた場合は true。
 	 */
@@ -201,7 +201,7 @@ class Installer {
 			wp_cache_delete( $name, 'options' );
 		}
 
-		// DB 上で空でない設定だけを更新し、未登録の保存先は追加しない。
+		// DB 上で空文字以外の設定だけを更新し、未登録の保存先は追加しない。
 		foreach ( $targets as $target ) {
 			$name  = is_array( $target ) ? $target['option'] : $target;
 			$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
@@ -211,16 +211,18 @@ class Installer {
 			}
 			$value = maybe_unserialize( $value );
 			if ( is_array( $target ) ) {
-				if ( is_array( $value ) && ! empty( $value[ $target['sub_key'] ] ) ) {
+				if ( is_array( $value ) && isset( $value[ $target['sub_key'] ] ) && '' !== $value[ $target['sub_key'] ] ) {
 					$value[ $target['sub_key'] ] = '';
 					update_option( $name, $value );
 				}
-			} elseif ( ! empty( $value ) ) {
+			} elseif ( null !== $value && '' !== $value ) {
 				update_option( $name, '' );
 				$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
-				if ( ! empty( $value ) ) {
+				if ( null !== $value && '' !== $value ) {
 					$wpdb->update( $wpdb->options, array( 'option_value' => '' ), array( 'option_name' => $name ) );
 					wp_cache_delete( $name, 'options' );
+					wp_cache_delete( 'alloptions', 'options' );
+					wp_cache_delete( 'notoptions', 'options' );
 				}
 			}
 		}
@@ -235,10 +237,10 @@ class Installer {
 			}
 			$value = maybe_unserialize( $value );
 			if ( is_array( $target ) ) {
-				if ( is_array( $value ) && ! empty( $value[ $target['sub_key'] ] ) ) {
+				if ( is_array( $value ) && isset( $value[ $target['sub_key'] ] ) && '' !== $value[ $target['sub_key'] ] ) {
 					$success = false;
 				}
-			} elseif ( ! empty( $value ) ) {
+			} elseif ( null !== $value && '' !== $value ) {
 				$success = false;
 			}
 		}
@@ -604,9 +606,6 @@ class Installer {
 		// 取り込み直後にキャッシュを消去し、途中終了する処理より先に初期化する。
 		wp_cache_flush();
 		$license_settings_reset = self::resetLicenseSettings();
-		if ( ! $license_settings_reset ) {
-			self::displayLicenseResetWarning();
-		}
 
 		// wp_options テーブルの siteurl と home の値を更新
 		if ( $old_site_url != '' && $old_home_url != '' ) {
