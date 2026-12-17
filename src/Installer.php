@@ -616,6 +616,8 @@ class Installer {
 		// wp_options テーブルの admin_email の値を更新
 		$wpdb->update( $wpdb->options, [ 'option_value' => $admin_email ], [ 'option_name' => 'admin_email' ], [ '%s' ], '%s' );
 		$wpdb->update( $wpdb->options, [ 'option_value' => '' ], [ 'option_name' => 'new_admin_email' ], [ '%s' ] );
+		// 直接書き換えたサイト設定の古い値をキャッシュに残さない。
+		wp_cache_flush();
 
 		// テーブルの一覧を取得
 		$tables = $wpdb->get_results( 'SHOW TABLES', ARRAY_N );
