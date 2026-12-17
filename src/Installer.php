@@ -163,6 +163,104 @@ class Installer {
 		),
 	);
 
+	/**
+	 * 初期化するライセンス設定の保存先をまとめて取得する。
+	 *
+	 * @return array 文字列または option / sub_key 形式の保存先一覧。
+	 */
+	private static function getLicenseResetOptions() {
+		// 入力欄の保存先に、各製品の保存処理で確認した固定の保存先を加える。
+		$options = array(
+			'lightning-pro-license-key',
+			'vk-filter-search-license-key',
+			'vk_accelerator_license_key',
+			'vkwpm_license_key',
+		);
+		foreach ( self::$license_key_fields as $field ) {
+			$options = array_merge( $options, $field['key_options'] );
+		}
+		return $options;
+	}
+
+	/**
+	 * 空文字以外のライセンス設定を初期化し、DB を読み直して確認する。
+	 *
+	 * @return bool すべての対象を初期化できた場合は true。
+	 */
+	private static function resetLicenseSettings() {
+		global $wpdb;
+
+		$targets = self::getLicenseResetOptions();
+		$success = true;
+
+		// SQL 取り込み前の値で更新が省略されないよう、option キャッシュを破棄する。
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		foreach ( $targets as $target ) {
+			$name = is_array( $target ) ? $target['option'] : $target;
+			wp_cache_delete( $name, 'options' );
+		}
+
+		// DB 上で空文字以外の設定だけを更新し、未登録の保存先は追加しない。
+		foreach ( $targets as $target ) {
+			$name  = is_array( $target ) ? $target['option'] : $target;
+			$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+			if ( $wpdb->last_error ) {
+				$success = false;
+				continue;
+			}
+			$value = maybe_unserialize( $value );
+			if ( is_array( $target ) ) {
+				if ( is_array( $value ) && isset( $value[ $target['sub_key'] ] ) && '' !== $value[ $target['sub_key'] ] ) {
+					$value[ $target['sub_key'] ] = '';
+					update_option( $name, $value );
+				}
+			} elseif ( null !== $value && '' !== $value ) {
+				update_option( $name, '' );
+				$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+				if ( null !== $value && '' !== $value ) {
+					$wpdb->update( $wpdb->options, array( 'option_value' => '' ), array( 'option_name' => $name ) );
+					wp_cache_delete( $name, 'options' );
+					wp_cache_delete( 'alloptions', 'options' );
+					wp_cache_delete( 'notoptions', 'options' );
+				}
+			}
+		}
+
+		// 更新結果はキャッシュを経由せず、すべての保存先を確認する。
+		foreach ( $targets as $target ) {
+			$name  = is_array( $target ) ? $target['option'] : $target;
+			$value = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+			if ( $wpdb->last_error ) {
+				$success = false;
+				continue;
+			}
+			$value = maybe_unserialize( $value );
+			if ( is_array( $target ) ) {
+				if ( is_array( $value ) && isset( $value[ $target['sub_key'] ] ) && '' !== $value[ $target['sub_key'] ] ) {
+					$success = false;
+				}
+			} elseif ( null !== $value && '' !== $value ) {
+				$success = false;
+			}
+		}
+		return $success;
+	}
+
+	/**
+	 * ライセンス設定の初期化を確認できなかった場合の案内を表示する。
+	 * Use a relative admin URL because siteurl may still point to the imported site.
+	 *
+	 * @return void
+	 */
+	private static function displayLicenseResetWarning() {
+		echo '<div class="notice notice-warning"><p>';
+		echo esc_html__( '一部の製品のライセンス設定を初期化できませんでした。', 'fullsite-installer' );
+		echo esc_html__( '各製品の設定画面でライセンスキーを確認してください。', 'fullsite-installer' );
+		echo ' <a href="' . esc_url( 'plugins.php' ) . '">' . esc_html__( 'インストール済みプラグインを開く', 'fullsite-installer' ) . '</a>';
+		echo '</p></div>';
+	}
+
 	// 変更しないテーブルの配列
 	public static $skip_table_array = array(
 		'wp_users',
@@ -219,6 +317,10 @@ class Installer {
 	 * It shows a message indicating that the import has finished and deactivates the plugin.
 	 */
 	public static function displayImportEndPage() {
+		if ( ! empty( $_GET['license_settings_warning'] ) ) {
+			self::displayLicenseResetWarning();
+		}
+
 		// パーマリンクの再設定
 		flush_rewrite_rules();
 
@@ -501,6 +603,10 @@ class Installer {
 			return;
 		}
 
+		// 取り込み直後にキャッシュを消去し、途中終了する処理より先に初期化する。
+		wp_cache_flush();
+		$license_settings_reset = self::resetLicenseSettings();
+
 		// wp_options テーブルの siteurl と home の値を更新
 		if ( $old_site_url != '' && $old_home_url != '' ) {
 			$wpdb->update( $wpdb->options, [ 'option_value' => $site_url ], [ 'option_name' => 'siteurl' ], [ '%s' ], '%s' );
@@ -510,6 +616,8 @@ class Installer {
 		// wp_options テーブルの admin_email の値を更新
 		$wpdb->update( $wpdb->options, [ 'option_value' => $admin_email ], [ 'option_name' => 'admin_email' ], [ '%s' ], '%s' );
 		$wpdb->update( $wpdb->options, [ 'option_value' => '' ], [ 'option_name' => 'new_admin_email' ], [ '%s' ] );
+		// 直接書き換えたサイト設定の古い値をキャッシュに残さない。
+		wp_cache_flush();
 
 		// テーブルの一覧を取得
 		$tables = $wpdb->get_results( 'SHOW TABLES', ARRAY_N );
@@ -551,6 +659,9 @@ class Installer {
 
 		if ( false === $result ) {
 			echo '<div class="notice notice-error is-dismissible"><p>記事の Author 情報の更新に失敗しました。</p></div>';
+			if ( ! $license_settings_reset ) {
+				self::displayLicenseResetWarning();
+			}
 			return;
 		}
 
@@ -560,15 +671,6 @@ class Installer {
 
 		// キャッシュのクリア
 		wp_cache_flush();
-
-		// プラグインを有効化
-		$activate_plugins = array( 'vk-fullsite-installer', 'vk-fullsite-installer-beta-tester' );
-		foreach ( $activate_plugins as $plugin ) {
-			activate_plugins( $plugin . '/' . $plugin . '.php' );
-		}
-
-		// ZIP ファイル用のディレクトリを削除
-		self::removeDirectory( $import_dir );
 
 		// 各製品のライセンスキーの保存
 		// 隠しフィールド名は import-form.php 側と同じ 'vkfsi_' . field の規則で導出する
@@ -606,6 +708,15 @@ class Installer {
 			}
 		}
 
+		// プラグインを有効化
+		$activate_plugins = array( 'vk-fullsite-installer', 'vk-fullsite-installer-beta-tester' );
+		foreach ( $activate_plugins as $plugin ) {
+			activate_plugins( $plugin . '/' . $plugin . '.php' );
+		}
+
+		// ZIP ファイル用のディレクトリを削除
+		self::removeDirectory( $import_dir );
+
 		// サイトデータのカウントアップ
 		$site_code = isset( $_POST[ 'vkfsi_code' ] ) ? sanitize_text_field( wp_unslash( $_POST[ 'vkfsi_code' ] ) ) : '';
 		$api_url = add_query_arg( 'code', $site_code, apply_filters( 'vkfsi_sites_counter_api_url', SITES_COUNTER_API_URL ) );
@@ -614,6 +725,9 @@ class Installer {
 		// リダイレクト URL をフィルタリング
 		$url = admin_url( 'options-general.php?page=vk-fullsite-installer&imported=true' );
 		$url = apply_filters( 'vkfsi_redirect_url', $url );
+		if ( ! $license_settings_reset ) {
+			$url = add_query_arg( 'license_settings_warning', '1', $url );
+		}
 
 		// インポートが完了したら、リダイレクトして完了ページを表示
 		wp_redirect( $url );
