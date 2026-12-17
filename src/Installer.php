@@ -247,6 +247,7 @@ class Installer {
 
 	/**
 	 * ライセンス設定の初期化を確認できなかった場合の案内を表示する。
+	 * Use a relative admin URL because siteurl may still point to the imported site.
 	 *
 	 * @return void
 	 */
@@ -254,7 +255,7 @@ class Installer {
 		echo '<div class="notice notice-warning"><p>';
 		echo esc_html__( '一部の製品のライセンス設定を初期化できませんでした。', 'fullsite-installer' );
 		echo esc_html__( '各製品の設定画面でライセンスキーを確認してください。', 'fullsite-installer' );
-		echo ' <a href="' . esc_url( admin_url( 'plugins.php' ) ) . '">' . esc_html__( 'インストール済みプラグインを開く', 'fullsite-installer' ) . '</a>';
+		echo ' <a href="' . esc_url( 'plugins.php' ) . '">' . esc_html__( 'インストール済みプラグインを開く', 'fullsite-installer' ) . '</a>';
 		echo '</p></div>';
 	}
 
