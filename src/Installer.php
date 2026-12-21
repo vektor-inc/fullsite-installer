@@ -428,7 +428,7 @@ class Installer {
 		// 削除できなかった場合は、前回の残りが混ざらないよう中止する（この時点では DB にもファイルにも触れていない）
 		if ( file_exists( $import_dir ) || is_link( $import_dir ) ) {
 			// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
-			$remove_failed_message = sprintf( esc_html__( '前回のインポートで残ったファイル（%s）を削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ), '<span style="white-space: nowrap;">' . esc_html( 'wp-content/vk-fullsite-installer' ) . '</span>' );
+			$remove_failed_message = sprintf( esc_html__( '前回のインポートで残ったファイル（%s）を削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( self::getDisplayPath( $import_dir ) ) . '</span>' );
 			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;"><p>' . $remove_failed_message . '</p></div>';
 			return;
 		}
@@ -509,7 +509,7 @@ class Installer {
 			// 削除できなかったときだけ、理由の直後で手動削除を案内する（削除 → 権限確認・更新 → 再インポートの順に読めるようにする）
 			if ( $remove_failed ) {
 				// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
-				$remove_failed_notice = sprintf( esc_html__( '展開したファイル（%s）を削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="white-space: nowrap;">' . esc_html( 'wp-content/vk-fullsite-installer' ) . '</span>' );
+				$remove_failed_notice = sprintf( esc_html__( '展開したファイル（%s）を削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( self::getDisplayPath( $import_dir ) ) . '</span>' );
 				echo '<p>' . $remove_failed_notice . '</p>';
 			}
 			if ( ! empty( $unreadable_errors ) ) {
@@ -1131,6 +1131,33 @@ class Installer {
 			}
 		}
 		return $max;
+	}
+
+	/**
+	 * 通知に表示するフォルダの場所を返す
+	 *
+	 * ABSPATH の中にあれば ABSPATH からの相対表記（例: wp-content/vk-fullsite-installer）、外にあれば正規化したフルパスを返す。
+	 * 戻り値は出力用に安全化していないため、表示するときは esc_html() 等を通すこと。
+	 *
+	 * @param string $path 表示したいフォルダのパス
+	 * @return string 表示用の場所
+	 */
+	public static function getDisplayPath( $path ) {
+		// 区切り文字を揃え、末尾スラッシュの有無に左右されないよう末尾は常に 1 つ付けて比較する
+		$normalized_path = trailingslashit( wp_normalize_path( $path ) );
+		$normalized_abspath = trailingslashit( wp_normalize_path( ABSPATH ) );
+
+		// 区切り文字まで含めて前方一致を見る（/var/www/html2 を /var/www/html の中と誤判定しない）
+		if ( 0 === strpos( $normalized_path, $normalized_abspath ) ) {
+			$relative_path = untrailingslashit( substr( $normalized_path, strlen( $normalized_abspath ) ) );
+			// ABSPATH そのものを指すときは相対表記が空になるため、フルパスを返す
+			if ( '' !== $relative_path ) {
+				return $relative_path;
+			}
+		}
+
+		// ABSPATH の外はフルパスで返す
+		return untrailingslashit( $normalized_path );
 	}
 
 	/**
