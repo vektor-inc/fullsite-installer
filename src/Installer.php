@@ -421,9 +421,18 @@ class Installer {
 
 		// インポート用ディレクトリの作成
 		$import_dir = WP_CONTENT_DIR . '/vk-fullsite-installer';
-		if ( ! file_exists( $import_dir ) ) {
-			mkdir( $import_dir, 0755, true );
+		// 前回のインポートの残りを今回の要件確認の対象にしないよう、既存のディレクトリは空にして作り直す
+		if ( file_exists( $import_dir ) || is_link( $import_dir ) ) {
+			self::removeDirectory( $import_dir );
 		}
+		// 削除できなかった場合は、前回の残りが混ざらないよう中止する（この時点では DB にもファイルにも触れていない）
+		if ( file_exists( $import_dir ) || is_link( $import_dir ) ) {
+			// translators: %s: 括弧で囲んだ、削除できなかったフォルダのパス（翻訳しない値）
+			$remove_failed_message = sprintf( esc_html__( '前回のインポートで残ったファイル%sを削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( '（' . self::getDisplayPath( $import_dir ) . '）' ) . '</span>' );
+			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;"><p>' . $remove_failed_message . '</p></div>';
+			return;
+		}
+		mkdir( $import_dir, 0755, true );
 
 		// ZIP ファイルのダウンロード
 		$zip_file = $import_dir . '/' . basename( $data_url );
@@ -480,6 +489,36 @@ class Installer {
 				return;
 			}
 			unset( $split_zip );
+		}
+
+		// 展開したテーマ・プラグインの必要バージョンを確認（既存データに触れる前に中止できるようここで行う）
+		$unreadable_errors = self::getUnreadableDirectoryErrors( $import_dir );
+		$requirement_errors = empty( $unreadable_errors ) ? self::getRequirementErrors( self::getMaxRequirements( self::collectRequirements( $import_dir ) ) ) : array();
+		if ( ! empty( $unreadable_errors ) || ! empty( $requirement_errors ) ) {
+			// 中止する前に展開したファイルを削除し、残ってしまった場合は通知で案内する（通知を出す前に結果を確認する）
+			self::removeDirectory( $import_dir );
+			$remove_failed = file_exists( $import_dir ) || is_link( $import_dir );
+			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;">';
+			if ( ! empty( $unreadable_errors ) ) {
+				echo '<p>' . esc_html__( '必要な環境を確認できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
+			} else {
+				echo '<p>' . esc_html__( '必要な環境を満たしていないため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
+			}
+			// 理由は同じグループなので、1 つの段落の中で改行して並べる（フォルダが読めない理由と要件不足の理由は同時には出ない）
+			echo '<p>' . implode( '<br>', array_map( 'esc_html', array_merge( $unreadable_errors, $requirement_errors ) ) ) . '</p>';
+			// 削除できなかったときだけ、理由の直後で手動削除を案内する（削除 → 権限確認・更新 → 再インポートの順に読めるようにする）
+			if ( $remove_failed ) {
+				// translators: %s: 括弧で囲んだ、削除できなかったフォルダのパス（翻訳しない値）
+				$remove_failed_notice = sprintf( esc_html__( '展開したファイル%sを削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( '（' . self::getDisplayPath( $import_dir ) . '）' ) . '</span>' );
+				echo '<p>' . $remove_failed_notice . '</p>';
+			}
+			if ( ! empty( $unreadable_errors ) ) {
+				echo '<p>' . esc_html__( 'サーバーのフォルダの権限を確認してから、もう一度インポートしてください。', 'fullsite-installer' ) . '</p>';
+			} else {
+				echo '<p>' . esc_html__( '不足している WordPress・PHP を更新してから、もう一度インポートしてください。PHP のバージョンは、お使いのサーバーの管理画面から変更できます。', 'fullsite-installer' ) . '</p>';
+			}
+			echo '</div>';
+			return;
 		}
 
 		// Table Prefix の取得
@@ -892,6 +931,270 @@ class Installer {
 	}
 
 	/**
+	 * 展開先ディレクトリ内のテーマ・プラグインが要求する必要バージョンを集める
+	 *
+	 * plugins/ と themes/ の直下を対象にする（mu-plugins/ は対象外）。
+	 *
+	 * @param string $import_dir 展開先ディレクトリのパス
+	 * @return array[] 要素は array( 'name' => 名前, 'requires_wp' => 必要な WordPress バージョン, 'requires_php' => 必要な PHP バージョン )。値が無い項目は空文字
+	 */
+	public static function collectRequirements( $import_dir ) {
+		$import_dir   = rtrim( $import_dir, '/' );
+		$requirements = array();
+
+		// プラグイン（フォルダ内のメインファイル、または plugins/ 直下の 1 ファイルだけのプラグイン）
+		$plugins_dir = $import_dir . '/plugins';
+		foreach ( self::listDirectory( $plugins_dir ) as $entry ) {
+			$path = $plugins_dir . '/' . $entry;
+			if ( is_dir( $path ) ) {
+				foreach ( self::listDirectory( $path ) as $file ) {
+					if ( '.php' !== substr( $file, -4 ) || ! is_file( $path . '/' . $file ) ) {
+						continue;
+					}
+					$requirement = self::readRequirements( $path . '/' . $file, 'Plugin Name', self::findReadme( $path ) );
+					if ( $requirement ) {
+						$requirements[] = $requirement;
+					}
+				}
+			} elseif ( is_file( $path ) && '.php' === substr( $entry, -4 ) ) {
+				$requirement = self::readRequirements( $path, 'Plugin Name', '' );
+				if ( $requirement ) {
+					$requirements[] = $requirement;
+				}
+			}
+		}
+
+		// テーマ（style.css のヘッダーのみ。WordPress 本体のテーマ有効化時の確認に合わせ、readme.txt は見ない）
+		$themes_dir = $import_dir . '/themes';
+		foreach ( self::listDirectory( $themes_dir ) as $entry ) {
+			$path = $themes_dir . '/' . $entry;
+			if ( is_dir( $path ) && is_file( $path . '/style.css' ) ) {
+				$requirement = self::readRequirements( $path . '/style.css', 'Theme Name', '' );
+				if ( $requirement ) {
+					$requirements[] = $requirement;
+				}
+			}
+		}
+
+		return $requirements;
+	}
+
+	/**
+	 * 展開先の plugins/・themes/ とその直下のフォルダのうち、存在するのに読み取れないものを理由の文言にして返す
+	 *
+	 * collectRequirements() は読めないフォルダを「要件なし」として扱うため、呼び出し側でこれを先に確認する。
+	 * 存在しないフォルダは対象にしない（従来どおり要件なし）。戻り値は出力用に安全化していないため、表示するときは esc_html() 等を通すこと。
+	 *
+	 * @param string $import_dir 展開先ディレクトリのパス
+	 * @return string[] 理由の文言（読み取れないフォルダごとに 1 件）。すべて読めれば空配列
+	 */
+	public static function getUnreadableDirectoryErrors( $import_dir ) {
+		$import_dir = rtrim( $import_dir, '/' );
+		$errors     = array();
+
+		foreach ( array( 'plugins', 'themes' ) as $type ) {
+			$type_dir = $import_dir . '/' . $type;
+			if ( ! is_dir( $type_dir ) ) {
+				continue;
+			}
+			$entries = self::scanDirectory( $type_dir );
+			if ( false === $entries ) {
+				$errors[] = self::formatUnreadableDirectoryError( $type );
+				continue;
+			}
+			// 個別のテーマ・プラグインのフォルダ
+			foreach ( $entries as $entry ) {
+				if ( is_dir( $type_dir . '/' . $entry ) && false === self::scanDirectory( $type_dir . '/' . $entry ) ) {
+					$errors[] = self::formatUnreadableDirectoryError( $type . '/' . $entry );
+				}
+			}
+		}
+
+		return $errors;
+	}
+
+	/**
+	 * 読み取れないフォルダの理由の文言を作る
+	 *
+	 * @param string $relative_path 展開先ディレクトリからの相対パス
+	 * @return string 理由の文言
+	 */
+	private static function formatUnreadableDirectoryError( $relative_path ) {
+		return sprintf(
+			/* translators: %s: folder path */
+			__( 'テーマ・プラグインのフォルダ（%s）を読み取れなかったため、必要な WordPress・PHP のバージョンを確認できませんでした。', 'fullsite-installer' ),
+			$relative_path
+		);
+	}
+
+	/**
+	 * ディレクトリ直下のエントリ名を返す（読めない場合は false）
+	 *
+	 * @param string $dir ディレクトリのパス
+	 * @return string[]|false エントリ名の配列。読み取れなければ false
+	 */
+	private static function scanDirectory( $dir ) {
+		$entries = @scandir( $dir ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- 読めない場合は false を返して呼び出し側で扱う
+		if ( false === $entries ) {
+			return false;
+		}
+		return array_values( array_diff( $entries, array( '.', '..' ) ) );
+	}
+
+	/**
+	 * ディレクトリ直下のエントリ名を返す（存在しない・読めない場合は空配列）
+	 *
+	 * @param string $dir ディレクトリのパス
+	 * @return string[] エントリ名の配列
+	 */
+	private static function listDirectory( $dir ) {
+		if ( ! is_dir( $dir ) ) {
+			return array();
+		}
+		$entries = self::scanDirectory( $dir );
+		return false === $entries ? array() : $entries;
+	}
+
+	/**
+	 * ディレクトリ直下の readme.txt のパスを返す
+	 *
+	 * @param string $dir ディレクトリのパス
+	 * @return string readme.txt のパス。無ければ空文字
+	 */
+	private static function findReadme( $dir ) {
+		foreach ( array( 'readme.txt', 'README.txt' ) as $name ) {
+			if ( is_file( $dir . '/' . $name ) ) {
+				return $dir . '/' . $name;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 1 つのテーマ・プラグインの必要バージョンを読み取る
+	 *
+	 * 項目ごとに、メインファイルのヘッダーに無いときだけ readme.txt の値を使う。
+	 *
+	 * @param string $main_file   メインファイル（プラグインの PHP ファイルまたは style.css）のパス
+	 * @param string $name_header 名前のヘッダー名（'Plugin Name' または 'Theme Name'）
+	 * @param string $readme_file readme.txt のパス（無ければ空文字）
+	 * @return array|null collectRequirements() の要素。名前のヘッダーが無い（テーマ・プラグインではない）場合は null
+	 */
+	private static function readRequirements( $main_file, $name_header, $readme_file ) {
+		$headers = array(
+			'name'         => $name_header,
+			'requires_wp'  => 'Requires at least',
+			'requires_php' => 'Requires PHP',
+		);
+		$data = get_file_data( $main_file, $headers );
+		if ( '' === trim( $data['name'] ) ) {
+			return null;
+		}
+
+		// ヘッダーに無い項目だけ readme.txt で補う
+		$requires_wp  = trim( $data['requires_wp'] );
+		$requires_php = trim( $data['requires_php'] );
+		if ( '' !== $readme_file && ( '' === $requires_wp || '' === $requires_php ) ) {
+			$readme = get_file_data( $readme_file, array_diff_key( $headers, array( 'name' => '' ) ) );
+			if ( '' === $requires_wp ) {
+				$requires_wp = trim( $readme['requires_wp'] );
+			}
+			if ( '' === $requires_php ) {
+				$requires_php = trim( $readme['requires_php'] );
+			}
+		}
+
+		return array(
+			'name'         => trim( $data['name'] ),
+			'requires_wp'  => $requires_wp,
+			'requires_php' => $requires_php,
+		);
+	}
+
+	/**
+	 * collectRequirements() の結果から、WordPress・PHP それぞれの最大の必要バージョンを求める
+	 *
+	 * @param array[] $requirements collectRequirements() の戻り値
+	 * @return array array( 'wp' => array( 'version' => 最大の必要バージョン, 'name' => 要求している名前 ), 'php' => 同左 )。要求が無い項目は version が空文字
+	 */
+	public static function getMaxRequirements( $requirements ) {
+		$max = array(
+			'wp'  => array( 'version' => '', 'name' => '' ),
+			'php' => array( 'version' => '', 'name' => '' ),
+		);
+		foreach ( $requirements as $requirement ) {
+			foreach ( array( 'wp' => 'requires_wp', 'php' => 'requires_php' ) as $key => $field ) {
+				$version = isset( $requirement[ $field ] ) ? $requirement[ $field ] : '';
+				if ( '' !== $version && ( '' === $max[ $key ]['version'] || version_compare( $version, $max[ $key ]['version'], '>' ) ) ) {
+					$max[ $key ] = array( 'version' => $version, 'name' => $requirement['name'] );
+				}
+			}
+		}
+		return $max;
+	}
+
+	/**
+	 * 通知に表示するフォルダの場所を返す
+	 *
+	 * ABSPATH の中にあれば ABSPATH からの相対表記（例: wp-content/vk-fullsite-installer）、外にあれば正規化したフルパスを返す。
+	 * 戻り値は出力用に安全化していないため、表示するときは esc_html() 等を通すこと。
+	 *
+	 * @param string $path 表示したいフォルダのパス
+	 * @return string 表示用の場所
+	 */
+	public static function getDisplayPath( $path ) {
+		// 区切り文字を揃え、末尾スラッシュの有無に左右されないよう末尾は常に 1 つ付けて比較する
+		$normalized_path = trailingslashit( wp_normalize_path( $path ) );
+		$normalized_abspath = trailingslashit( wp_normalize_path( ABSPATH ) );
+
+		// 区切り文字まで含めて前方一致を見る（/var/www/html2 を /var/www/html の中と誤判定しない）
+		if ( 0 === strpos( $normalized_path, $normalized_abspath ) ) {
+			$relative_path = untrailingslashit( substr( $normalized_path, strlen( $normalized_abspath ) ) );
+			// ABSPATH そのものを指すときは相対表記が空になるため、フルパスを返す
+			if ( '' !== $relative_path ) {
+				return $relative_path;
+			}
+		}
+
+		// ABSPATH の外はフルパスで返す
+		return untrailingslashit( $normalized_path );
+	}
+
+	/**
+	 * 必要バージョンを現在の環境が満たしていない理由を返す
+	 *
+	 * 戻り値は出力用に安全化していないため、表示するときは esc_html() 等を通すこと。
+	 *
+	 * @param array $max_requirements getMaxRequirements() の戻り値
+	 * @return string[] 理由の文言（WordPress・PHP の両方が足りなければ両方）。満たしていれば空配列
+	 */
+	public static function getRequirementErrors( $max_requirements ) {
+		$errors = array();
+
+		if ( '' !== $max_requirements['wp']['version'] && ! is_wp_version_compatible( $max_requirements['wp']['version'] ) ) {
+			$errors[] = sprintf(
+				/* translators: 1: required WordPress version, 2: current WordPress version, 3: theme or plugin name */
+				__( 'WordPress %1$s 以上が必要です。現在の WordPress は %2$s です（%3$s が要求しています）。', 'fullsite-installer' ),
+				$max_requirements['wp']['version'],
+				$GLOBALS['wp_version'],
+				$max_requirements['wp']['name']
+			);
+		}
+
+		if ( '' !== $max_requirements['php']['version'] && ! is_php_version_compatible( $max_requirements['php']['version'] ) ) {
+			$errors[] = sprintf(
+				/* translators: 1: required PHP version, 2: current PHP version, 3: theme or plugin name */
+				__( 'PHP %1$s 以上が必要です。現在の PHP は %2$s です（%3$s が要求しています）。', 'fullsite-installer' ),
+				$max_requirements['php']['version'],
+				PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION,
+				$max_requirements['php']['name']
+			);
+		}
+
+		return $errors;
+	}
+
+	/**
 	 * 再帰的にディレクトリを削除する
 	 * @param string $dir 削除するディレクトリのパス
 	 * @return bool 成功した場合は true、失敗した場合は false
@@ -905,15 +1208,27 @@ class Installer {
 			return;
 		}
 
-		$files = array_diff( scandir( $dir ), array( '.', '..' ) );
+		// シンボリックリンクはリンク自体だけを削除し、参照先はたどらない
+		if ( is_link( $dir ) ) {
+			return unlink( $dir );
+		}
+
+		// 読み取れないフォルダは中身を消せないため、致命的エラーにせず失敗として返す
+		$files = self::scanDirectory( $dir );
+		if ( false === $files ) {
+			return false;
+		}
 		foreach ($files as $file) {
 			$path = $dir . '/' . $file;
-			// ファイルかディレクトリかシンボリックリンクかによって処理を分ける
-			if ( is_dir( $path ) ) {
+			// シンボリックリンクかディレクトリかファイルかによって処理を分ける（リンクの判定を先に行うこと）
+			if ( is_link( $path ) ) {
+				// シンボリックリンクならリンク自体を削除
+				unlink( $path );
+			} else if ( is_dir( $path ) ) {
 				// ディレクトリなら再度同じ関数を呼び出す
 				self::removeDirectory( $path );
-			} else if ( is_file( $path ) || is_link( $path ) ) {
-				// ファイルまたはシンボリックリンクなら削除
+			} else if ( is_file( $path ) ) {
+				// ファイルなら削除
 				unlink( $path );
 			}
 		}
