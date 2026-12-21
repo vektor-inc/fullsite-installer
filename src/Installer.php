@@ -501,13 +501,8 @@ class Installer {
 			} else {
 				echo '<p>' . esc_html__( '必要な環境を満たしていないため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
 			}
-			if ( ! empty( $unreadable_errors ) ) {
-				// 読めなかったフォルダの理由は同じグループなので、1 つの段落の中で改行して並べる
-				echo '<p>' . implode( '<br>', array_map( 'esc_html', $unreadable_errors ) ) . '</p>';
-			}
-			foreach ( $requirement_errors as $requirement_error ) {
-				echo '<p>' . esc_html( $requirement_error ) . '</p>';
-			}
+			// 理由は同じグループなので、1 つの段落の中で改行して並べる（フォルダが読めない理由と要件不足の理由は同時には出ない）
+			echo '<p>' . implode( '<br>', array_map( 'esc_html', array_merge( $unreadable_errors, $requirement_errors ) ) ) . '</p>';
 			if ( ! empty( $unreadable_errors ) ) {
 				echo '<p>' . esc_html__( 'サーバーのフォルダの権限を確認してから、もう一度インポートしてください。', 'fullsite-installer' ) . '</p>';
 			} else {
