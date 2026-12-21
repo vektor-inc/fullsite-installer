@@ -302,8 +302,15 @@ body.settings_page_vk-fullsite-installer {
 	& .vkfsi_site-demo-url {
 		margin-top: 0;
 	}
-    & .vkfsi_site-demo-url + p.submit{/* インポートボタン */
-        margin-bottom: 1em;    
+    & .vkfsi_site-demo-url + p.submit,
+    & .vkfsi_requirement-notice + p.submit{/* インポートボタン（通知を挟むときも余白を保つ） */
+        margin-bottom: 1em;
+    }
+    & .vkfsi_requirement-notice{
+        margin: 0 0 1em;
+    }
+    & .vkfsi_requirement-item{
+        display: block;
     }
     & .vkfsi_license-form + label{
         margin-top: 0.5rem;
