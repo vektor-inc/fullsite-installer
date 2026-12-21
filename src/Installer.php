@@ -422,7 +422,7 @@ class Installer {
 		// インポート用ディレクトリの作成
 		$import_dir = WP_CONTENT_DIR . '/vk-fullsite-installer';
 		// 前回のインポートの残りを今回の要件確認の対象にしないよう、既存のディレクトリは空にして作り直す
-		if ( file_exists( $import_dir ) ) {
+		if ( file_exists( $import_dir ) || is_link( $import_dir ) ) {
 			self::removeDirectory( $import_dir );
 		}
 		// 削除できなかった場合は、前回の残りが混ざらないよう中止する（この時点では DB にもファイルにも触れていない）
@@ -1177,7 +1177,11 @@ class Installer {
 			return unlink( $dir );
 		}
 
-		$files = array_diff( scandir( $dir ), array( '.', '..' ) );
+		// 読み取れないフォルダは中身を消せないため、致命的エラーにせず失敗として返す
+		$files = self::scanDirectory( $dir );
+		if ( false === $files ) {
+			return false;
+		}
 		foreach ($files as $file) {
 			$path = $dir . '/' . $file;
 			// シンボリックリンクかディレクトリかファイルかによって処理を分ける（リンクの判定を先に行うこと）
