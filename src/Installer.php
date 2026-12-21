@@ -495,6 +495,9 @@ class Installer {
 		$unreadable_errors = self::getUnreadableDirectoryErrors( $import_dir );
 		$requirement_errors = empty( $unreadable_errors ) ? self::getRequirementErrors( self::getMaxRequirements( self::collectRequirements( $import_dir ) ) ) : array();
 		if ( ! empty( $unreadable_errors ) || ! empty( $requirement_errors ) ) {
+			// 中止する前に展開したファイルを削除し、残ってしまった場合は通知で案内する（通知を出す前に結果を確認する）
+			self::removeDirectory( $import_dir );
+			$remove_failed = file_exists( $import_dir ) || is_link( $import_dir );
 			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;">';
 			if ( ! empty( $unreadable_errors ) ) {
 				echo '<p>' . esc_html__( '必要な環境を確認できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
@@ -508,8 +511,13 @@ class Installer {
 			} else {
 				echo '<p>' . esc_html__( '不足している WordPress・PHP を更新してから、もう一度インポートしてください。PHP のバージョンは、お使いのサーバーの管理画面から変更できます。', 'fullsite-installer' ) . '</p>';
 			}
+			// 削除できなかったときだけ、残ったフォルダの手動削除を案内する
+			if ( $remove_failed ) {
+				// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
+				$remove_failed_notice = sprintf( esc_html__( '展開したファイル（%s）を削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="white-space: nowrap;">' . esc_html( 'wp-content/vk-fullsite-installer' ) . '</span>' );
+				echo '<p>' . $remove_failed_notice . '</p>';
+			}
 			echo '</div>';
-			self::removeDirectory( $import_dir );
 			return;
 		}
 
