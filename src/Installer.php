@@ -938,12 +938,12 @@ class Installer {
 			}
 		}
 
-		// テーマ（style.css のヘッダー）
+		// テーマ（style.css のヘッダーのみ。WordPress 本体のテーマ有効化時の確認に合わせ、readme.txt は見ない）
 		$themes_dir = $import_dir . '/themes';
 		foreach ( self::listDirectory( $themes_dir ) as $entry ) {
 			$path = $themes_dir . '/' . $entry;
 			if ( is_dir( $path ) && is_file( $path . '/style.css' ) ) {
-				$requirement = self::readRequirements( $path . '/style.css', 'Theme Name', self::findReadme( $path ) );
+				$requirement = self::readRequirements( $path . '/style.css', 'Theme Name', '' );
 				if ( $requirement ) {
 					$requirements[] = $requirement;
 				}
