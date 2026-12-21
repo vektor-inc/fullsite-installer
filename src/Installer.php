@@ -427,7 +427,9 @@ class Installer {
 		}
 		// 削除できなかった場合は、前回の残りが混ざらないよう中止する（この時点では DB にもファイルにも触れていない）
 		if ( file_exists( $import_dir ) || is_link( $import_dir ) ) {
-			echo '<div class="notice notice-error is-dismissible"><p>' . esc_html__( '前回のインポートで残ったファイル（wp-content/vk-fullsite-installer）を削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ) . '</p></div>';
+			// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
+			$remove_failed_message = sprintf( esc_html__( '前回のインポートで残ったファイル（%s）を削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ), '<span style="white-space: nowrap;">' . esc_html( 'wp-content/vk-fullsite-installer' ) . '</span>' );
+			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;"><p>' . $remove_failed_message . '</p></div>';
 			return;
 		}
 		mkdir( $import_dir, 0755, true );
@@ -493,13 +495,17 @@ class Installer {
 		$unreadable_errors = self::getUnreadableDirectoryErrors( $import_dir );
 		$requirement_errors = empty( $unreadable_errors ) ? self::getRequirementErrors( self::getMaxRequirements( self::collectRequirements( $import_dir ) ) ) : array();
 		if ( ! empty( $unreadable_errors ) || ! empty( $requirement_errors ) ) {
-			echo '<div class="notice notice-error is-dismissible">';
+			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;">';
 			if ( ! empty( $unreadable_errors ) ) {
 				echo '<p>' . esc_html__( '必要な環境を確認できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
 			} else {
 				echo '<p>' . esc_html__( '必要な環境を満たしていないため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
 			}
-			foreach ( array_merge( $unreadable_errors, $requirement_errors ) as $requirement_error ) {
+			if ( ! empty( $unreadable_errors ) ) {
+				// 読めなかったフォルダの理由は同じグループなので、1 つの段落の中で改行して並べる
+				echo '<p>' . implode( '<br>', array_map( 'esc_html', $unreadable_errors ) ) . '</p>';
+			}
+			foreach ( $requirement_errors as $requirement_error ) {
 				echo '<p>' . esc_html( $requirement_error ) . '</p>';
 			}
 			if ( ! empty( $unreadable_errors ) ) {
