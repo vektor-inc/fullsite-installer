@@ -427,8 +427,8 @@ class Installer {
 		}
 		// 削除できなかった場合は、前回の残りが混ざらないよう中止する（この時点では DB にもファイルにも触れていない）
 		if ( file_exists( $import_dir ) || is_link( $import_dir ) ) {
-			// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
-			$remove_failed_message = sprintf( esc_html__( '前回のインポートで残ったファイル（%s）を削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( self::getDisplayPath( $import_dir ) ) . '</span>' );
+			// translators: %s: 括弧で囲んだ、削除できなかったフォルダのパス（翻訳しない値）
+			$remove_failed_message = sprintf( esc_html__( '前回のインポートで残ったファイル%sを削除できなかったため、インポートを中止しました。既存のサイトには変更を加えていません。このフォルダを削除してから、もう一度インポートしてください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( '（' . self::getDisplayPath( $import_dir ) . '）' ) . '</span>' );
 			echo '<div class="notice notice-error is-dismissible" style="line-break: strict;"><p>' . $remove_failed_message . '</p></div>';
 			return;
 		}
@@ -508,8 +508,8 @@ class Installer {
 			echo '<p>' . implode( '<br>', array_map( 'esc_html', array_merge( $unreadable_errors, $requirement_errors ) ) ) . '</p>';
 			// 削除できなかったときだけ、理由の直後で手動削除を案内する（削除 → 権限確認・更新 → 再インポートの順に読めるようにする）
 			if ( $remove_failed ) {
-				// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
-				$remove_failed_notice = sprintf( esc_html__( '展開したファイル（%s）を削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( self::getDisplayPath( $import_dir ) ) . '</span>' );
+				// translators: %s: 括弧で囲んだ、削除できなかったフォルダのパス（翻訳しない値）
+				$remove_failed_notice = sprintf( esc_html__( '展開したファイル%sを削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="display: inline-block; max-width: 100%; overflow-wrap: anywhere;">' . esc_html( '（' . self::getDisplayPath( $import_dir ) . '）' ) . '</span>' );
 				echo '<p>' . $remove_failed_notice . '</p>';
 			}
 			if ( ! empty( $unreadable_errors ) ) {
