@@ -490,6 +490,7 @@ class Installer {
 			foreach ( $requirement_errors as $requirement_error ) {
 				echo '<p>' . esc_html( $requirement_error ) . '</p>';
 			}
+			echo '<p>' . esc_html__( '不足している WordPress・PHP を更新してから、もう一度インポートしてください。PHP のバージョンは、お使いのサーバーの管理画面から変更できます。', 'fullsite-installer' ) . '</p>';
 			echo '</div>';
 			self::removeDirectory( $import_dir );
 			return;
@@ -1074,7 +1075,7 @@ class Installer {
 				/* translators: 1: required PHP version, 2: current PHP version, 3: theme or plugin name */
 				__( 'PHP %1$s 以上が必要です。現在の PHP は %2$s です（%3$s が要求しています）。', 'fullsite-installer' ),
 				$max_requirements['php']['version'],
-				PHP_VERSION,
+				PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION,
 				$max_requirements['php']['name']
 			);
 		}
