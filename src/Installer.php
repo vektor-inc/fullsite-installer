@@ -482,6 +482,19 @@ class Installer {
 			unset( $split_zip );
 		}
 
+		// 展開したテーマ・プラグインの必要バージョンを確認（既存データに触れる前に中止できるようここで行う）
+		$requirement_errors = self::getRequirementErrors( self::getMaxRequirements( self::collectRequirements( $import_dir ) ) );
+		if ( ! empty( $requirement_errors ) ) {
+			echo '<div class="notice notice-error is-dismissible">';
+			echo '<p>' . esc_html__( '必要な環境を満たしていないため、インポートを中止しました。既存のサイトには変更を加えていません。', 'fullsite-installer' ) . '</p>';
+			foreach ( $requirement_errors as $requirement_error ) {
+				echo '<p>' . esc_html( $requirement_error ) . '</p>';
+			}
+			echo '</div>';
+			self::removeDirectory( $import_dir );
+			return;
+		}
+
 		// Table Prefix の取得
 		$prefix_file = $import_dir . '/prefix.txt';
 		$table_prefix = 'wp_'; // デフォルトのプレフィックス
@@ -889,6 +902,184 @@ class Installer {
 		}
 
 		return $data;
+	}
+
+	/**
+	 * 展開先ディレクトリ内のテーマ・プラグインが要求する必要バージョンを集める
+	 *
+	 * plugins/ と themes/ の直下を対象にする（mu-plugins/ は対象外）。
+	 *
+	 * @param string $import_dir 展開先ディレクトリのパス
+	 * @return array[] 要素は array( 'name' => 名前, 'requires_wp' => 必要な WordPress バージョン, 'requires_php' => 必要な PHP バージョン )。値が無い項目は空文字
+	 */
+	public static function collectRequirements( $import_dir ) {
+		$import_dir   = rtrim( $import_dir, '/' );
+		$requirements = array();
+
+		// プラグイン（フォルダ内のメインファイル、または plugins/ 直下の 1 ファイルだけのプラグイン）
+		$plugins_dir = $import_dir . '/plugins';
+		foreach ( self::listDirectory( $plugins_dir ) as $entry ) {
+			$path = $plugins_dir . '/' . $entry;
+			if ( is_dir( $path ) ) {
+				foreach ( self::listDirectory( $path ) as $file ) {
+					if ( '.php' !== substr( $file, -4 ) || ! is_file( $path . '/' . $file ) ) {
+						continue;
+					}
+					$requirement = self::readRequirements( $path . '/' . $file, 'Plugin Name', self::findReadme( $path ) );
+					if ( $requirement ) {
+						$requirements[] = $requirement;
+					}
+				}
+			} elseif ( is_file( $path ) && '.php' === substr( $entry, -4 ) ) {
+				$requirement = self::readRequirements( $path, 'Plugin Name', '' );
+				if ( $requirement ) {
+					$requirements[] = $requirement;
+				}
+			}
+		}
+
+		// テーマ（style.css のヘッダー）
+		$themes_dir = $import_dir . '/themes';
+		foreach ( self::listDirectory( $themes_dir ) as $entry ) {
+			$path = $themes_dir . '/' . $entry;
+			if ( is_dir( $path ) && is_file( $path . '/style.css' ) ) {
+				$requirement = self::readRequirements( $path . '/style.css', 'Theme Name', self::findReadme( $path ) );
+				if ( $requirement ) {
+					$requirements[] = $requirement;
+				}
+			}
+		}
+
+		return $requirements;
+	}
+
+	/**
+	 * ディレクトリ直下のエントリ名を返す（存在しない・読めない場合は空配列）
+	 *
+	 * @param string $dir ディレクトリのパス
+	 * @return string[] エントリ名の配列
+	 */
+	private static function listDirectory( $dir ) {
+		if ( ! is_dir( $dir ) ) {
+			return array();
+		}
+		$entries = scandir( $dir );
+		if ( false === $entries ) {
+			return array();
+		}
+		return array_values( array_diff( $entries, array( '.', '..' ) ) );
+	}
+
+	/**
+	 * ディレクトリ直下の readme.txt のパスを返す
+	 *
+	 * @param string $dir ディレクトリのパス
+	 * @return string readme.txt のパス。無ければ空文字
+	 */
+	private static function findReadme( $dir ) {
+		foreach ( array( 'readme.txt', 'README.txt' ) as $name ) {
+			if ( is_file( $dir . '/' . $name ) ) {
+				return $dir . '/' . $name;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * 1 つのテーマ・プラグインの必要バージョンを読み取る
+	 *
+	 * 項目ごとに、メインファイルのヘッダーに無いときだけ readme.txt の値を使う。
+	 *
+	 * @param string $main_file   メインファイル（プラグインの PHP ファイルまたは style.css）のパス
+	 * @param string $name_header 名前のヘッダー名（'Plugin Name' または 'Theme Name'）
+	 * @param string $readme_file readme.txt のパス（無ければ空文字）
+	 * @return array|null collectRequirements() の要素。名前のヘッダーが無い（テーマ・プラグインではない）場合は null
+	 */
+	private static function readRequirements( $main_file, $name_header, $readme_file ) {
+		$headers = array(
+			'name'         => $name_header,
+			'requires_wp'  => 'Requires at least',
+			'requires_php' => 'Requires PHP',
+		);
+		$data = get_file_data( $main_file, $headers );
+		if ( '' === trim( $data['name'] ) ) {
+			return null;
+		}
+
+		// ヘッダーに無い項目だけ readme.txt で補う
+		$requires_wp  = trim( $data['requires_wp'] );
+		$requires_php = trim( $data['requires_php'] );
+		if ( '' !== $readme_file && ( '' === $requires_wp || '' === $requires_php ) ) {
+			$readme = get_file_data( $readme_file, array_diff_key( $headers, array( 'name' => '' ) ) );
+			if ( '' === $requires_wp ) {
+				$requires_wp = trim( $readme['requires_wp'] );
+			}
+			if ( '' === $requires_php ) {
+				$requires_php = trim( $readme['requires_php'] );
+			}
+		}
+
+		return array(
+			'name'         => trim( $data['name'] ),
+			'requires_wp'  => $requires_wp,
+			'requires_php' => $requires_php,
+		);
+	}
+
+	/**
+	 * collectRequirements() の結果から、WordPress・PHP それぞれの最大の必要バージョンを求める
+	 *
+	 * @param array[] $requirements collectRequirements() の戻り値
+	 * @return array array( 'wp' => array( 'version' => 最大の必要バージョン, 'name' => 要求している名前 ), 'php' => 同左 )。要求が無い項目は version が空文字
+	 */
+	public static function getMaxRequirements( $requirements ) {
+		$max = array(
+			'wp'  => array( 'version' => '', 'name' => '' ),
+			'php' => array( 'version' => '', 'name' => '' ),
+		);
+		foreach ( $requirements as $requirement ) {
+			foreach ( array( 'wp' => 'requires_wp', 'php' => 'requires_php' ) as $key => $field ) {
+				$version = isset( $requirement[ $field ] ) ? $requirement[ $field ] : '';
+				if ( '' !== $version && ( '' === $max[ $key ]['version'] || version_compare( $version, $max[ $key ]['version'], '>' ) ) ) {
+					$max[ $key ] = array( 'version' => $version, 'name' => $requirement['name'] );
+				}
+			}
+		}
+		return $max;
+	}
+
+	/**
+	 * 必要バージョンを現在の環境が満たしていない理由を返す
+	 *
+	 * 戻り値は出力用に安全化していないため、表示するときは esc_html() 等を通すこと。
+	 *
+	 * @param array $max_requirements getMaxRequirements() の戻り値
+	 * @return string[] 理由の文言（WordPress・PHP の両方が足りなければ両方）。満たしていれば空配列
+	 */
+	public static function getRequirementErrors( $max_requirements ) {
+		$errors = array();
+
+		if ( '' !== $max_requirements['wp']['version'] && ! is_wp_version_compatible( $max_requirements['wp']['version'] ) ) {
+			$errors[] = sprintf(
+				/* translators: 1: required WordPress version, 2: current WordPress version, 3: theme or plugin name */
+				__( 'WordPress %1$s 以上が必要です。現在の WordPress は %2$s です（%3$s が要求しています）。', 'fullsite-installer' ),
+				$max_requirements['wp']['version'],
+				$GLOBALS['wp_version'],
+				$max_requirements['wp']['name']
+			);
+		}
+
+		if ( '' !== $max_requirements['php']['version'] && ! is_php_version_compatible( $max_requirements['php']['version'] ) ) {
+			$errors[] = sprintf(
+				/* translators: 1: required PHP version, 2: current PHP version, 3: theme or plugin name */
+				__( 'PHP %1$s 以上が必要です。現在の PHP は %2$s です（%3$s が要求しています）。', 'fullsite-installer' ),
+				$max_requirements['php']['version'],
+				PHP_VERSION,
+				$max_requirements['php']['name']
+			);
+		}
+
+		return $errors;
 	}
 
 	/**
