@@ -421,6 +421,10 @@ class Installer {
 
 		// インポート用ディレクトリの作成
 		$import_dir = WP_CONTENT_DIR . '/vk-fullsite-installer';
+		// 前回のインポートの残りを今回の要件確認の対象にしないよう、既存のディレクトリは空にして作り直す
+		if ( file_exists( $import_dir ) ) {
+			self::removeDirectory( $import_dir );
+		}
 		if ( ! file_exists( $import_dir ) ) {
 			mkdir( $import_dir, 0755, true );
 		}
