@@ -294,7 +294,7 @@ body.settings_page_vk-fullsite-installer {
         display: flex;
         align-items: flex-start;
         justify-content: flex-start; 
-        min-height: 205px;
+        min-height: 260px;
     }
     & .vkfsi_btn-inner {
         width: 100%; /* 必要なら全幅に広げる */

@@ -668,7 +668,8 @@ foreach ( $filtered_sites as $site ) {
 		echo '<div class="notice notice-error inline vkfsi_requirement-notice" id="' . esc_attr( $requirement_notice_id ) . '">';
 		foreach ( $requirement_status['errors'] as $requirement_error ) {
 			echo '<p>' . esc_html( $requirement_error['message'] );
-			if ( 'wp' === $requirement_error['type'] ) {
+			// update_core が無い利用者（DISALLOW_FILE_MODS・マルチサイトの子サイト管理者など）には権限エラーになるため、リンクを出さない
+			if ( 'wp' === $requirement_error['type'] && current_user_can( 'update_core' ) ) {
 				echo ' <a href="' . esc_url( admin_url( 'update-core.php' ) ) . '">' . esc_html__( 'WordPress を更新する', 'fullsite-installer' ) . '</a>';
 			}
 			echo '</p>';
