@@ -506,16 +506,16 @@ class Installer {
 			}
 			// 理由は同じグループなので、1 つの段落の中で改行して並べる（フォルダが読めない理由と要件不足の理由は同時には出ない）
 			echo '<p>' . implode( '<br>', array_map( 'esc_html', array_merge( $unreadable_errors, $requirement_errors ) ) ) . '</p>';
-			if ( ! empty( $unreadable_errors ) ) {
-				echo '<p>' . esc_html__( 'サーバーのフォルダの権限を確認してから、もう一度インポートしてください。', 'fullsite-installer' ) . '</p>';
-			} else {
-				echo '<p>' . esc_html__( '不足している WordPress・PHP を更新してから、もう一度インポートしてください。PHP のバージョンは、お使いのサーバーの管理画面から変更できます。', 'fullsite-installer' ) . '</p>';
-			}
-			// 削除できなかったときだけ、残ったフォルダの手動削除を案内する
+			// 削除できなかったときだけ、理由の直後で手動削除を案内する（削除 → 権限確認・更新 → 再インポートの順に読めるようにする）
 			if ( $remove_failed ) {
 				// translators: %s: 削除できなかったフォルダのパス（翻訳しない値）
 				$remove_failed_notice = sprintf( esc_html__( '展開したファイル（%s）を削除できませんでした。もう一度インポートする前に、このフォルダを削除してください。', 'fullsite-installer' ), '<span style="white-space: nowrap;">' . esc_html( 'wp-content/vk-fullsite-installer' ) . '</span>' );
 				echo '<p>' . $remove_failed_notice . '</p>';
+			}
+			if ( ! empty( $unreadable_errors ) ) {
+				echo '<p>' . esc_html__( 'サーバーのフォルダの権限を確認してから、もう一度インポートしてください。', 'fullsite-installer' ) . '</p>';
+			} else {
+				echo '<p>' . esc_html__( '不足している WordPress・PHP を更新してから、もう一度インポートしてください。PHP のバージョンは、お使いのサーバーの管理画面から変更できます。', 'fullsite-installer' ) . '</p>';
 			}
 			echo '</div>';
 			return;
