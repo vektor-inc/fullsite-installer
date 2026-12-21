@@ -1195,6 +1195,99 @@ class Installer {
 	}
 
 	/**
+	 * sites.json のバージョン値を、表示・比較に使える文字列へ整える
+	 *
+	 * 外部データのため、文字列以外（数値・配列・null など）と、数字とドット以外を含む値、
+	 * 形が「1.2」「1.2.3」「1」以外の値は無いものとして扱う（空文字を返す）。
+	 * 前後の空白は取り除く。戻り値は数字とドットだけだが、出力時は念のためエスケープすること。
+	 *
+	 * @param mixed $value sites.json の requires_wp / requires_php / source_wp_version の値
+	 * @return string 整えたバージョン。使えない値は空文字
+	 */
+	public static function normalizeSiteVersion( $value ) {
+		if ( ! is_string( $value ) ) {
+			return '';
+		}
+
+		$value = trim( $value );
+
+		if ( ! preg_match( '/^\d+(\.\d+){0,2}$/', $value ) ) {
+			return '';
+		}
+
+		return $value;
+	}
+
+	/**
+	 * デモサイトの動作環境（必要な WordPress・PHP）と、今の環境で使えない理由・警告を返す
+	 *
+	 * 比較は is_wp_version_compatible() / is_php_version_compatible() で行う。
+	 * 項目が無い・空・不正な値は、制限なしとして扱う（古いデータは従来どおり）。
+	 * 理由が1つでもあるときは警告を出さない（理由が出ているカードに警告を重ねない）。
+	 * 文言は出力用に安全化していないため、表示するときは esc_html() 等を通すこと。
+	 *
+	 * @param array $site sites.json の1サイト分
+	 * @return array {
+	 *     @type string $requires_wp  必要な WordPress のバージョン。無ければ空文字
+	 *     @type string $requires_php 必要な PHP のバージョン。無ければ空文字
+	 *     @type array  $errors       使えない理由。各要素は array( 'type' => 'wp'|'php', 'message' => 文言 )。満たしていれば空配列
+	 *     @type string $warning      更新推奨の警告文。出さないときは空文字
+	 * }
+	 */
+	public static function getSiteRequirementStatus( $site ) {
+		$site = is_array( $site ) ? $site : array();
+
+		$requires_wp       = self::normalizeSiteVersion( isset( $site['requires_wp'] ) ? $site['requires_wp'] : '' );
+		$requires_php      = self::normalizeSiteVersion( isset( $site['requires_php'] ) ? $site['requires_php'] : '' );
+		$source_wp_version = self::normalizeSiteVersion( isset( $site['source_wp_version'] ) ? $site['source_wp_version'] : '' );
+
+		// 必要バージョンを満たしていない理由を集める
+		$errors = array();
+
+		if ( '' !== $requires_wp && ! is_wp_version_compatible( $requires_wp ) ) {
+			$errors[] = array(
+				'type'    => 'wp',
+				'message' => sprintf(
+					/* translators: 1: required WordPress version, 2: current WordPress version */
+					__( 'WordPress %1$s 以上が必要です。現在の WordPress は %2$s です。', 'fullsite-installer' ),
+					$requires_wp,
+					$GLOBALS['wp_version']
+				),
+			);
+		}
+
+		if ( '' !== $requires_php && ! is_php_version_compatible( $requires_php ) ) {
+			$errors[] = array(
+				'type'    => 'php',
+				'message' => sprintf(
+					/* translators: 1: required PHP version, 2: current PHP version */
+					__( 'PHP %1$s 以上が必要です。現在の PHP は %2$s です。', 'fullsite-installer' ),
+					$requires_php,
+					PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '.' . PHP_RELEASE_VERSION
+				),
+			);
+		}
+
+		// 要件は満たすが、データの作成元より古い WordPress のときだけ警告する
+		$warning = '';
+
+		if ( empty( $errors ) && '' !== $source_wp_version && ! is_wp_version_compatible( $source_wp_version ) ) {
+			$warning = sprintf(
+				/* translators: %s: WordPress version the data was created with */
+				__( 'このデータは WordPress %s で作成されています。最新版への更新を推奨します。', 'fullsite-installer' ),
+				$source_wp_version
+			);
+		}
+
+		return array(
+			'requires_wp'  => $requires_wp,
+			'requires_php' => $requires_php,
+			'errors'       => $errors,
+			'warning'      => $warning,
+		);
+	}
+
+	/**
 	 * 再帰的にディレクトリを削除する
 	 * @param string $dir 削除するディレクトリのパス
 	 * @return bool 成功した場合は true、失敗した場合は false

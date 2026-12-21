@@ -562,6 +562,11 @@ foreach ( $filtered_sites as $site ) {
 	echo '<img src="' . esc_url( $site[ 'thumbnail_url' ] ) . '" alt="' . esc_attr( $site[ 'site_name' ] ) . '" width="300" class="vkfsi_thumbnail">';
 	echo '</a>';
 
+	// 動作環境（必要な WordPress・PHP と、今の環境で使えない理由）
+	$requirement_status     = self::getSiteRequirementStatus( $site );
+	$has_requirement_errors = ! empty( $requirement_status['errors'] );
+	$requirement_notice_id  = 'vkfsi_requirement-notice-' . $site['site_code'];
+
 	// サイト名の表示
 	echo '<h3>' . esc_html( $site[ 'site_name' ] ) . '</h3>';
 
@@ -585,6 +590,30 @@ foreach ( $filtered_sites as $site ) {
 
 	// Author の表示
 	echo '<dl class="vkfsi_table"><dt><span class="vkfsi_table_label">Author</span></dt><dd>' . esc_html( $site[ 'author' ] ) . '</dd></dl>';
+
+	// 動作環境の表示（値がある項目だけ。両方無ければ行ごと出さない）
+	if ( '' !== $requirement_status['requires_wp'] || '' !== $requirement_status['requires_php'] ) {
+		echo '<dl class="vkfsi_table"><dt><span class="vkfsi_table_label">' . esc_html__( '動作環境', 'fullsite-installer' ) . '</span></dt><dd>';
+		if ( '' !== $requirement_status['requires_wp'] ) {
+			echo '<span class="vkfsi_requirement-item">' . esc_html(
+				sprintf(
+					/* translators: %s: required WordPress version */
+					__( 'WordPress %s 以上', 'fullsite-installer' ),
+					$requirement_status['requires_wp']
+				)
+			) . '</span>';
+		}
+		if ( '' !== $requirement_status['requires_php'] ) {
+			echo '<span class="vkfsi_requirement-item">' . esc_html(
+				sprintf(
+					/* translators: %s: required PHP version */
+					__( 'PHP %s 以上', 'fullsite-installer' ),
+					$requirement_status['requires_php']
+				)
+			) . '</span>';
+		}
+		echo '</dd></dl>';
+	}
 
 	// Price
 	$price_data = vkfst_get_display_price_data( $site );
@@ -634,9 +663,36 @@ foreach ( $filtered_sites as $site ) {
 		</a>
 	</p>';
 
+	// 動作環境の通知（使えない理由はエラー、更新推奨は警告）
+	if ( $has_requirement_errors ) {
+		echo '<div class="notice notice-error inline vkfsi_requirement-notice" id="' . esc_attr( $requirement_notice_id ) . '">';
+		foreach ( $requirement_status['errors'] as $requirement_error ) {
+			echo '<p>' . esc_html( $requirement_error['message'] );
+			// update_core が無い利用者（DISALLOW_FILE_MODS・マルチサイトの子サイト管理者など）には権限エラーになるため、リンクを出さない
+			if ( 'wp' === $requirement_error['type'] && current_user_can( 'update_core' ) ) {
+				echo ' <a href="' . esc_url( admin_url( 'update-core.php' ) ) . '">' . esc_html__( 'WordPress を更新する', 'fullsite-installer' ) . '</a>';
+			}
+			echo '</p>';
+		}
+		echo '</div>';
+	} elseif ( '' !== $requirement_status['warning'] ) {
+		echo '<div class="notice notice-warning inline vkfsi_requirement-notice"><p>' . esc_html( $requirement_status['warning'] ) . '</p></div>';
+	}
+
 	// インポートボタンの表示処理
+	// 要件を満たさない場合は、無料・有料を問わず押せないボタンにする（id の重複を避けるため id は付けない）
+	if ( $has_requirement_errors ) {
+		echo '<p class="submit">
+			<button type="submit" name="select_site" class="button button-primary vkfsi_button-with-icon" disabled aria-describedby="' . esc_attr( $requirement_notice_id ) . '">
+				<span class="vkfsi_button-text">このサイトをインポート</span>
+				<svg class="vkfsi_icon" width="18" height="18" aria-hidden="true">
+					<use xlink:href="#icon-import"></use>
+				</svg>
+			</button>
+		</p>';
+
 	// 無料版の場合は無条件で表示する
-	if ( VK_FULLSITE_INSTALLER_LICENSE_TYPE_FREE === $site[ 'license_type' ] ) {
+	} elseif ( VK_FULLSITE_INSTALLER_LICENSE_TYPE_FREE === $site[ 'license_type' ] ) {
 		echo '<p class="submit">
 			<button type="submit" name="select_site" id="select_site" class="button button-primary vkfsi_button-with-icon">
 				<span class="vkfsi_button-text">このサイトをインポート</span>
@@ -662,7 +718,9 @@ foreach ( $filtered_sites as $site ) {
 
 	// 各ライセンスキーの入力欄
 	// self::$license_key_fields に定義した区分ぶんだけループする。製品が増えても定義配列に足すだけでよい
-	foreach ( self::$license_key_fields as $slot => $license_key_field ) {
+	// 要件を満たさないサイトは、使えないデータのキーを買わせないため入力欄・保存・購入ボタンを出さない
+	$visible_license_key_fields = $has_requirement_errors ? array() : self::$license_key_fields;
+	foreach ( $visible_license_key_fields as $slot => $license_key_field ) {
 		// このサイトの license_type に該当しない入力欄は出さない
 		if ( ! in_array( $site[ 'license_type' ], $license_key_field[ 'license_types' ], true ) ) {
 			continue;
