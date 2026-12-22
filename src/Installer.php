@@ -1050,6 +1050,12 @@ class Installer {
 	 */
 	public static function recursiveUnserializeReplace( $replace_map, $data, $serialised = false ) {
 
+		// 旧 Serializable 形式（C:）のオブジェクトは allowed_classes => false で展開すると中身が失われるため、
+		// 展開せず元の値のまま返す（この値の中の URL は置換されない。文字列値の誤検知も同じく安全側に倒れる）
+		if ( is_string( $data ) && preg_match( '/(^|[;{}])C:\d+:"/', $data ) ) {
+			return $data;
+		}
+
 		try {
 			if ( is_string( $data ) && ( $unserialized = @unserialize( $data, array( 'allowed_classes' => false ) ) ) !== false ) {
 				$data = self::recursiveUnserializeReplace( $replace_map, $unserialized, true );
