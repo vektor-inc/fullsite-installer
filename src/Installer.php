@@ -937,9 +937,9 @@ class Installer {
 			}
 			$old_without_scheme = $matches[1];
 
-			// http:// 形と https:// 形をどちらも新 URL へ
-			foreach ( array( 'http://', 'https://' ) as $scheme ) {
-				$from = $scheme . $old_without_scheme;
+			// http:// 形と https:// 形に加え、SQL から取得した元の表記（scheme が大文字の場合など）もキーにする
+			$from_candidates = array( 'http://' . $old_without_scheme, 'https://' . $old_without_scheme, $old );
+			foreach ( $from_candidates as $from ) {
 				if ( ! isset( $map[ $from ] ) ) {
 					$map[ $from ] = $new;
 				}
