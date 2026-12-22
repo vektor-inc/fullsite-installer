@@ -1051,9 +1051,11 @@ class Installer {
 	public static function recursiveUnserializeReplace( $replace_map, $data, $serialised = false ) {
 
 		// 旧 Serializable 形式（C:）のオブジェクトは allowed_classes => false で展開すると中身が失われるため、
-		// 展開せず元の値のまま返す（この値の中の URL は置換されない。文字列値の誤検知も同じく安全側に倒れる）
+		// 展開せず元の値のまま返す（この値の中の URL は置換されない。文字列値の誤検知も同じく安全側に倒れる）。
+		// 外側のシリアライズ文字列を展開した後の再帰呼び出し（$serialised が true）では、
+		// 外側の文字列シリアライズ形式を失わないよう、再度シリアライズして返す。
 		if ( is_string( $data ) && preg_match( '/(^|[;{}])C:\d+:"/', $data ) ) {
-			return $data;
+			return $serialised ? serialize( $data ) : $data;
 		}
 
 		try {
