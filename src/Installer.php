@@ -653,7 +653,7 @@ class Installer {
 		wp_cache_flush();
 
 		// 置換の途中で止まっても管理画面に入り直せるよう、先にアドレス設定を新 URL にしておく
-		// 新 URL が旧 URL を含む場合はこの値が置換ループで一度二重置換されるが、ループ後の更新で正しい値に戻る
+		// この値は置換ループで書き換えられない（replaceTableValues が siteurl / home の行を除外する）
 		self::updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url );
 
 		// 旧 URL から新 URL への置換表を作成（http / https・JSON エスケープ形を含む）
@@ -673,7 +673,7 @@ class Installer {
 			error_log( sprintf( 'fullsite-installer: URL の置換に失敗した行が合計 %d 件ありました。', $failed_total ) );
 		}
 
-		// wp_options テーブルの siteurl と home の値を最終的な値に更新
+		// wp_options テーブルの siteurl と home の値を念のため再設定
 		self::updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url );
 
 		// wp-content 以下のファイルをインポート
@@ -959,6 +959,7 @@ class Installer {
 	 *
 	 * 置換表のキーを含む値だけを置換し、値が変わった行の変わったカラムだけを UPDATE する。
 	 * 主キーのあるテーブルは主キーで行を特定し、無いテーブルは全カラムの一致で特定する。
+	 * wp_options の siteurl と home の行は対象外。
 	 * 失敗した行はテーブル名と主キーを error_log に出す。
 	 *
 	 * @param string $table_name テーブル名
@@ -985,6 +986,10 @@ class Installer {
 
 		$rows = $wpdb->get_results( "SELECT * FROM `$table_name`", ARRAY_A );
 		foreach ( $rows as $row ) {
+			// siteurl と home は updateSiteAddress が設定済みのため、二重置換を避けて対象から外す
+			if ( $table_name === $wpdb->options && isset( $row['option_name'] ) && in_array( $row['option_name'], array( 'siteurl', 'home' ), true ) ) {
+				continue;
+			}
 			// 置換表のキーを含む値だけを置換し、変わったカラムを集める
 			$changed_values = array();
 			foreach ( $row as $column => $value ) {
@@ -1046,7 +1051,7 @@ class Installer {
 	public static function recursiveUnserializeReplace( $replace_map, $data, $serialised = false ) {
 
 		try {
-			if ( is_string( $data ) && ( $unserialized = @unserialize( $data ) ) !== false ) {
+			if ( is_string( $data ) && ( $unserialized = @unserialize( $data, array( 'allowed_classes' => false ) ) ) !== false ) {
 				$data = self::recursiveUnserializeReplace( $replace_map, $unserialized, true );
 			} elseif ( is_array( $data ) ) {
 				$_tmp = array( );
