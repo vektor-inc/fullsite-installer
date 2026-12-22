@@ -652,26 +652,29 @@ class Installer {
 		// 直接書き換えたサイト設定の古い値をキャッシュに残さない。
 		wp_cache_flush();
 
+		// 置換の途中で止まっても管理画面に入り直せるよう、先にアドレス設定を新 URL にしておく
+		// 新 URL が旧 URL を含む場合はこの値が置換ループで一度二重置換されるが、ループ後の更新で正しい値に戻る
+		self::updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url );
+
 		// 旧 URL から新 URL への置換表を作成（http / https・JSON エスケープ形を含む）
 		$url_replace_map = self::buildUrlReplaceMap( $old_site_url, $old_home_url, $site_url, $home_url );
 
 		// テーブルの一覧を取得
 		$tables = $wpdb->get_results( 'SHOW TABLES', ARRAY_N );
+		$failed_total = 0;
 		foreach ( $tables as $table ) {
 			$table_name = $table[ 0 ];
 			if (strpos( $table_name, $wpdb->prefix ) !== 0) {
 				continue; // プレフィックスが異なるテーブルはスキップ
 			}
-			self::replaceTableValues( $table_name, $url_replace_map );
+			$failed_total += self::replaceTableValues( $table_name, $url_replace_map );
+		}
+		if ( $failed_total > 0 ) {
+			error_log( sprintf( 'fullsite-installer: URL の置換に失敗した行が合計 %d 件ありました。', $failed_total ) );
 		}
 
-		// wp_options テーブルの siteurl と home の値を更新
-		// 置換済みの値が再び置換されないよう、全テーブルの置換より後に行う
-		if ( $old_site_url != '' && $old_home_url != '' ) {
-			$wpdb->update( $wpdb->options, [ 'option_value' => $site_url ], [ 'option_name' => 'siteurl' ], [ '%s' ], '%s' );
-			$wpdb->update( $wpdb->options, [ 'option_value' => $home_url ], [ 'option_name' => 'home' ], [ '%s' ], '%s' );
-			wp_cache_flush();
-		}
+		// wp_options テーブルの siteurl と home の値を最終的な値に更新
+		self::updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url );
 
 		// wp-content 以下のファイルをインポート
 		$content_dir = WP_CONTENT_DIR;
@@ -884,6 +887,28 @@ class Installer {
 	}
 
 	/**
+	 * wp_options テーブルの siteurl と home を新しい値に更新
+	 *
+	 * 旧 URL が両方取れているときだけ更新する。更新後にキャッシュを消去する。
+	 *
+	 * @param string $site_url     新 WordPress アドレス
+	 * @param string $home_url     新サイトアドレス
+	 * @param string $old_site_url 旧 WordPress アドレス
+	 * @param string $old_home_url 旧サイトアドレス
+	 * @return void
+	 */
+	private static function updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url ) {
+		global $wpdb;
+
+		if ( $old_site_url == '' || $old_home_url == '' ) {
+			return;
+		}
+		$wpdb->update( $wpdb->options, [ 'option_value' => $site_url ], [ 'option_name' => 'siteurl' ], [ '%s' ], '%s' );
+		$wpdb->update( $wpdb->options, [ 'option_value' => $home_url ], [ 'option_name' => 'home' ], [ '%s' ], '%s' );
+		wp_cache_flush();
+	}
+
+	/**
 	 * URL の置換表を作成
 	 *
 	 * 旧 URL それぞれの http:// 形・https:// 形と、JSON エスケープ形（/ が \/ になった形）を
@@ -984,7 +1009,8 @@ class Installer {
 			$result = $wpdb->update( $table_name, $changed_values, $where );
 			if ( false === $result || ( 0 === $result && ! empty( $primary_columns ) ) ) {
 				++$failed_count;
-				error_log( sprintf( 'fullsite-installer: URL の置換に失敗しました。テーブル: %s 主キー: %s', $table_name, wp_json_encode( $where ) ) );
+				$primary_key_text = empty( $primary_columns ) ? '（主キーなし）' : wp_json_encode( $where );
+				error_log( sprintf( 'fullsite-installer: URL の置換に失敗しました。テーブル: %s 主キー: %s', $table_name, $primary_key_text ) );
 			}
 		}
 
