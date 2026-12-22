@@ -405,9 +405,9 @@ class Installer {
 		//// ここからインポート処理 ////
 		global $wpdb;
 
-		// WordPress アドレスとサイトアドレスを事前に取得
-		$site_url = get_site_url();
-		$home_url = get_home_url();
+		// WordPress アドレスとサイトアドレスを事前に取得（http / https は管理画面の開き方ではなく保存値で決める）
+		$site_url = get_option( 'siteurl' );
+		$home_url = get_option( 'home' );
 
 		// WordPress のサイト名を取得
 		$site_name = get_bloginfo( 'name' );
@@ -646,28 +646,35 @@ class Installer {
 		wp_cache_flush();
 		$license_settings_reset = self::resetLicenseSettings();
 
-		// wp_options テーブルの siteurl と home の値を更新
-		if ( $old_site_url != '' && $old_home_url != '' ) {
-			$wpdb->update( $wpdb->options, [ 'option_value' => $site_url ], [ 'option_name' => 'siteurl' ], [ '%s' ], '%s' );
-			$wpdb->update( $wpdb->options, [ 'option_value' => $home_url ], [ 'option_name' => 'home' ], [ '%s' ], '%s' );
-		}
-
 		// wp_options テーブルの admin_email の値を更新
 		$wpdb->update( $wpdb->options, [ 'option_value' => $admin_email ], [ 'option_name' => 'admin_email' ], [ '%s' ], '%s' );
 		$wpdb->update( $wpdb->options, [ 'option_value' => '' ], [ 'option_name' => 'new_admin_email' ], [ '%s' ] );
 		// 直接書き換えたサイト設定の古い値をキャッシュに残さない。
 		wp_cache_flush();
 
+		// 置換の途中で止まっても管理画面に入り直せるよう、先にアドレス設定を新 URL にしておく
+		// この値は置換ループで書き換えられない（replaceTableValues が siteurl / home の行を除外する）
+		self::updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url );
+
+		// 旧 URL から新 URL への置換表を作成（http / https・JSON エスケープ形を含む）
+		$url_replace_map = self::buildUrlReplaceMap( $old_site_url, $old_home_url, $site_url, $home_url );
+
 		// テーブルの一覧を取得
 		$tables = $wpdb->get_results( 'SHOW TABLES', ARRAY_N );
+		$failed_total = 0;
 		foreach ( $tables as $table ) {
 			$table_name = $table[ 0 ];
 			if (strpos( $table_name, $wpdb->prefix ) !== 0) {
 				continue; // プレフィックスが異なるテーブルはスキップ
 			}
-			self::replaceTableValues( $table_name, $old_site_url, $site_url );
-			self::replaceTableValues( $table_name, $old_home_url, $home_url );
+			$failed_total += self::replaceTableValues( $table_name, $url_replace_map );
 		}
+		if ( $failed_total > 0 ) {
+			error_log( sprintf( 'fullsite-installer: URL の置換に失敗した行が合計 %d 件ありました。', $failed_total ) );
+		}
+
+		// wp_options テーブルの siteurl と home の値を念のため再設定
+		self::updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url );
 
 		// wp-content 以下のファイルをインポート
 		$content_dir = WP_CONTENT_DIR;
@@ -880,49 +887,191 @@ class Installer {
 	}
 
 	/**
-	 * 既存テーブルの値を置換
-	 * @param string $table_name テーブル名
-	 * @param string $old_url 置換前の URL
-	 * @param string $new_url 置換後の URL
+	 * wp_options テーブルの siteurl と home を新しい値に更新
+	 *
+	 * 旧 URL が両方取れているときだけ更新する。更新後にキャッシュを消去する。
+	 *
+	 * @param string $site_url     新 WordPress アドレス
+	 * @param string $home_url     新サイトアドレス
+	 * @param string $old_site_url 旧 WordPress アドレス
+	 * @param string $old_home_url 旧サイトアドレス
 	 * @return void
 	 */
-	public static function replaceTableValues( $table_name, $old_url, $new_url ) {
+	private static function updateSiteAddress( $site_url, $home_url, $old_site_url, $old_home_url ) {
 		global $wpdb;
 
-		$rows = $wpdb->get_results( "SELECT * FROM $table_name", ARRAY_A );
-		foreach ( $rows as $row ) {
-			$replaced_row = array();
-			foreach ( $row as $key => $value ) {
-				$replaced_row[ $key ] = self::recursiveUnserializeReplace( $old_url, $new_url, $value );
-			}
-			$wpdb->update( $table_name, $replaced_row, $row );
+		if ( $old_site_url == '' || $old_home_url == '' ) {
+			return;
 		}
+		$wpdb->update( $wpdb->options, [ 'option_value' => $site_url ], [ 'option_name' => 'siteurl' ], [ '%s' ], '%s' );
+		$wpdb->update( $wpdb->options, [ 'option_value' => $home_url ], [ 'option_name' => 'home' ], [ '%s' ], '%s' );
+		wp_cache_flush();
+	}
+
+	/**
+	 * URL の置換表を作成
+	 *
+	 * 旧 URL それぞれの http:// 形・https:// 形と、JSON エスケープ形（/ が \/ になった形）を
+	 * キーにし、対応する新 URL を値にする。旧・新とも末尾の / は除く。
+	 * 同じキーになる場合は先に渡した方（サイトアドレス）を優先する。
+	 * 旧 URL が空、または http(s):// で始まらない組は対象外。
+	 *
+	 * @param string $old_site_url 旧 WordPress アドレス
+	 * @param string $old_home_url 旧サイトアドレス
+	 * @param string $new_site_url 新 WordPress アドレス
+	 * @param string $new_home_url 新サイトアドレス
+	 * @return array<string,string> 置換前の文字列 => 置換後の文字列
+	 */
+	public static function buildUrlReplaceMap( $old_site_url, $old_home_url, $new_site_url, $new_home_url ) {
+		$map   = array();
+		$pairs = array(
+			array( $old_site_url, $new_site_url ),
+			array( $old_home_url, $new_home_url ),
+		);
+
+		foreach ( $pairs as $pair ) {
+			$old = rtrim( (string) $pair[0], '/' );
+			$new = rtrim( (string) $pair[1], '/' );
+			if ( ! preg_match( '#^https?://(.+)$#i', $old, $matches ) ) {
+				continue;
+			}
+			$old_without_scheme = $matches[1];
+
+			// http:// 形と https:// 形に加え、SQL から取得した元の表記（scheme が大文字の場合など）もキーにする
+			$from_candidates = array( 'http://' . $old_without_scheme, 'https://' . $old_without_scheme, $old );
+			foreach ( $from_candidates as $from ) {
+				if ( ! isset( $map[ $from ] ) ) {
+					$map[ $from ] = $new;
+				}
+				// JSON エスケープ形
+				$escaped_from = str_replace( '/', '\/', $from );
+				if ( ! isset( $map[ $escaped_from ] ) ) {
+					$map[ $escaped_from ] = str_replace( '/', '\/', $new );
+				}
+			}
+		}
+
+		return $map;
+	}
+
+	/**
+	 * 既存テーブルの値を置換
+	 *
+	 * 置換表のキーを含む値だけを置換し、値が変わった行の変わったカラムだけを UPDATE する。
+	 * 主キーのあるテーブルは主キーで行を特定し、無いテーブルは全カラムの一致で特定する。
+	 * wp_options の siteurl と home の行は対象外。
+	 * 失敗した行はテーブル名と主キーを error_log に出す。
+	 *
+	 * @param string $table_name テーブル名
+	 * @param array<string,string> $replace_map 置換表（buildUrlReplaceMap の戻り値）
+	 * @return int 更新に失敗した行の数
+	 */
+	public static function replaceTableValues( $table_name, $replace_map ) {
+		global $wpdb;
+
+		$failed_count = 0;
+		if ( empty( $replace_map ) ) {
+			return $failed_count;
+		}
+
+		// 主キーのカラム名を取得（複合主キーは順序どおり）
+		$key_rows = $wpdb->get_results( "SHOW KEYS FROM `$table_name` WHERE Key_name = 'PRIMARY'", ARRAY_A );
+		usort(
+			$key_rows,
+			function ( $a, $b ) {
+				return (int) $a['Seq_in_index'] - (int) $b['Seq_in_index'];
+			}
+		);
+		$primary_columns = array_column( $key_rows, 'Column_name' );
+
+		$rows = $wpdb->get_results( "SELECT * FROM `$table_name`", ARRAY_A );
+		foreach ( $rows as $row ) {
+			// siteurl と home は updateSiteAddress が設定済みのため、二重置換を避けて対象から外す
+			if ( $table_name === $wpdb->options && isset( $row['option_name'] ) && in_array( $row['option_name'], array( 'siteurl', 'home' ), true ) ) {
+				continue;
+			}
+			// 置換表のキーを含む値だけを置換し、変わったカラムを集める
+			$changed_values = array();
+			foreach ( $row as $column => $value ) {
+				if ( ! self::containsReplaceKey( $value, $replace_map ) ) {
+					continue;
+				}
+				$replaced_value = self::recursiveUnserializeReplace( $replace_map, $value );
+				if ( $replaced_value !== $value ) {
+					$changed_values[ $column ] = $replaced_value;
+				}
+			}
+			if ( empty( $changed_values ) ) {
+				continue;
+			}
+
+			// 行の特定条件（主キーがあれば主キーのみ）
+			$where = $row;
+			if ( ! empty( $primary_columns ) ) {
+				$where = array_intersect_key( $row, array_flip( $primary_columns ) );
+			}
+
+			$result = $wpdb->update( $table_name, $changed_values, $where );
+			if ( false === $result || ( 0 === $result && ! empty( $primary_columns ) ) ) {
+				++$failed_count;
+				$primary_key_text = empty( $primary_columns ) ? '（主キーなし）' : wp_json_encode( $where );
+				error_log( sprintf( 'fullsite-installer: URL の置換に失敗しました。テーブル: %s 主キー: %s', $table_name, $primary_key_text ) );
+			}
+		}
+
+		return $failed_count;
+	}
+
+	/**
+	 * 値が置換表のキーを含むか判定
+	 *
+	 * @param mixed $value 判定する値
+	 * @param array<string,string> $replace_map 置換表
+	 * @return bool 文字列で、いずれかのキーを含む場合 true
+	 */
+	public static function containsReplaceKey( $value, $replace_map ) {
+		if ( ! is_string( $value ) || '' === $value ) {
+			return false;
+		}
+		foreach ( array_keys( $replace_map ) as $key ) {
+			if ( false !== strpos( $value, $key ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
 	 * 再帰的にデータを置換
-	 * @param string $from 置換前の文字列
-	 * @param string $to 置換後の文字列
+	 * @param array<string,string> $replace_map 置換表（置換前の文字列 => 置換後の文字列）。strtr で1回だけ置換する
 	 * @param mixed $data 置換対象のデータ
 	 * @param bool $serialised データがシリアライズされているかどうか
 	 * @return mixed 置換後のデータ
 	 */
-	public static function recursiveUnserializeReplace( $from, $to, $data, $serialised = false ) {
+	public static function recursiveUnserializeReplace( $replace_map, $data, $serialised = false ) {
+
+		// 旧 Serializable 形式（C:）のオブジェクトは allowed_classes => false で展開すると中身が失われるため、
+		// 展開せず元の値のまま返す（この値の中の URL は置換されない。文字列値の誤検知も同じく安全側に倒れる）。
+		// 外側のシリアライズ文字列を展開した後の再帰呼び出し（$serialised が true）では、
+		// 外側の文字列シリアライズ形式を失わないよう、再度シリアライズして返す。
+		if ( is_string( $data ) && preg_match( '/(^|[;{}])C:\d+:"/', $data ) ) {
+			return $serialised ? serialize( $data ) : $data;
+		}
 
 		try {
-			if ( is_string( $data ) && ( $unserialized = @unserialize( $data ) ) !== false ) {
-				$data = self::recursiveUnserializeReplace( $from, $to, $unserialized, true );
+			if ( is_string( $data ) && ( $unserialized = @unserialize( $data, array( 'allowed_classes' => false ) ) ) !== false ) {
+				$data = self::recursiveUnserializeReplace( $replace_map, $unserialized, true );
 			} elseif ( is_array( $data ) ) {
 				$_tmp = array( );
 				foreach ( $data as $key => $value ) {
-					$_tmp[ $key ] = self::recursiveUnserializeReplace( $from, $to, $value, false );
+					$_tmp[ $key ] = self::recursiveUnserializeReplace( $replace_map, $value, false );
 				}
 
 				$data = $_tmp;
 				unset( $_tmp );
 			} else {
 				if ( is_string( $data ) )
-					$data = str_replace( $from, $to, $data );
+					$data = strtr( $data, $replace_map );
 			}
 
 			if ( $serialised )
