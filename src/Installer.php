@@ -711,6 +711,10 @@ class Installer {
 		// キャッシュのクリア
 		wp_cache_flush();
 
+		// 古い WordPress で作られたデモの db_version を、取り込み先の WordPress 本体の版にそろえる
+		// ライセンスキー保存・プラグイン有効化より前に行い、更新処理がそれらの保存値を書き換えないようにする
+		self::upgradeDatabaseIfOutdated();
+
 		// 各製品のライセンスキーの保存
 		// 隠しフィールド名は import-form.php 側と同じ 'vkfsi_' . field の規則で導出する
 		// （既存の Vektor Passport 用フィールド名 vkfsi_license_key_vektor_passport はこの規則のまま維持している）
@@ -977,6 +981,31 @@ class Installer {
 		}
 
 		return $requirements;
+	}
+
+	/**
+	 * 保存された db_version が WordPress 本体の版（$wp_db_version）より古いときだけ、データベースを本体の版に更新する
+	 *
+	 * 取り込んだデータベースは db_version もエクスポート元の値になるため、そのままだと管理画面が「データベースの更新が必要です」の画面へ回す。
+	 * 同じ版・新しい版のときは何もしない。wp_upgrade() は戻り値を返さないため、失敗しても取り込みは続ける。
+	 * 保存値はキャッシュ経由で読むため、呼ぶ前に wp_cache_flush() で取り込み直後のキャッシュを消しておくこと。
+	 *
+	 * @return bool wp_upgrade() を呼んだとき true、呼ばなかったとき false
+	 */
+	public static function upgradeDatabaseIfOutdated() {
+		global $wp_db_version;
+
+		// 保存された db_version と本体の版を比べる
+		$stored_db_version = (int) get_option( 'db_version' );
+		if ( $stored_db_version >= (int) $wp_db_version ) {
+			return false;
+		}
+
+		// 本体の版にそろえる
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		wp_upgrade();
+
+		return true;
 	}
 
 	/**
